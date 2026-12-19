@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "LetMeRep",
+    "slug": "letmerep",
+    "scheme": "letmerep",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "app.letmerep.mobile",
+      "permissions": []
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ],
+      "expo-secure-store",
+      "expo-status-bar"
+    ]
+  }
+}

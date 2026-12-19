@@ -1,0 +1,12 @@
+{
+  "name": "letmerep",
+  "private": true,
+  "workspaces": ["apps/api", "apps/mobile"],
+  "scripts": {
+    "build:api": "npm run build -w @letmerep/api",
+    "test:api": "npm run test -w @letmerep/api",
+    "dev:api": "npm run dev -w @letmerep/api",
+    "dev:mobile": "npm run start -w @letmerep/mobile",
+    "db:migrate": "npm run db:migrate -w @letmerep/api"
+  }
+}

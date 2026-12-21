@@ -1,10 +1,10 @@
 # LetMeRep MVP foundation
 
-This repository now contains an Android client scaffold, a NestJS API, and three SQL migrations. The [research blueprint](research/README.md) remains the product specification. The implemented slice covers identity, profile setup, private discovery settings, trainer requests, relationship creation, explicit permission changes, revocation, and logout. Workout and nutrition logging are next.
+This repository contains an Android client scaffold, a NestJS API, and five SQL migrations. The [research blueprint](research/README.md) remains the product specification. The implemented slice covers identity, profile setup, private discovery settings, trainer relationships, and a first owner-only workout log. Nutrition logging is next.
 
 ## Layout
 
-- `apps/mobile` has Expo Router, Supabase sign-in, email verification, adult confirmation, profile setup, and a development build configuration for encrypted SQLite.
+- `apps/mobile` has Expo Router, Supabase sign-in, email verification, profile setup, and an encrypted local workout draft.
 - `apps/api` has the REST API, token verification, migrations, and schema tests.
 - `apps/api/migrations` holds the identity and relationship tables. Both trainer and client columns reference the same `app.users` table.
 
@@ -12,9 +12,11 @@ This repository now contains an Android client scaffold, a NestJS API, and three
 
 Use Node.js 22.13 or later, npm, PostgreSQL through a Supabase project, and an Android emulator or device with an Expo development build. A local Supabase stack also needs a Docker compatible container runtime. The mobile app cannot use Expo Go for SQLCipher.
 
+For development, use [Supabase Free](https://supabase.com/pricing) or a local Supabase stack, run the NestJS API on your computer, and build Android locally with Expo's open-source tools. No paid service is required by this implementation. Supabase Free has a database limit, pauses inactive projects, and does not include automatic backups; keep development data disposable. [Expo Services Free](https://expo.dev/pricing) is optional for cloud builds and has monthly quotas. The paid hosting and mail providers in the research blueprint are future planning options, not prerequisites for this app.
+
 Create a Supabase project with email confirmation enabled and an asymmetric JWT signing key. Obtain its URL and publishable key. Keep the PostgreSQL connection string on the API server only. Copy `apps/api/.env.example` to `apps/api/.env` and `apps/mobile/.env.example` to `apps/mobile/.env`. Set the API's Supabase URL to the token issuer base URL. On an Android emulator, use `10.0.2.2` to reach services running on the host.
 
-For a Supabase hosted project, use the direct database connection with TLS and set `PGSSL=true`. Do not place the database password in an `EXPO_PUBLIC_` variable. Configure a separate development project before using real data.
+For hosted Supabase, use a direct database connection or the session pooler on port 5432 and set `PGSSL=true`. The API and migrations verify the database hostname and certificate using the [Supabase CA](apps/api/certs/prod-ca-2021.crt). Include the `certs` directory alongside `dist` when packaging the API. When Supabase rotates its CA, obtain the replacement from [Database Settings](https://supabase.com/docs/guides/platform/ssl-enforcement). Keep the database password out of `EXPO_PUBLIC_` variables.
 
 ## Run
 
@@ -25,7 +27,9 @@ npm run dev:api
 npm run dev:mobile
 ```
 
-Run `npm run android -w @letmerep/mobile` to build the SQLCipher enabled development client. The first launch requires this native build. The SQLCipher plugin is installed, but a local owner database is not opened until the workout module is implemented.
+Build the SQLCipher enabled development client with `npm run android -w @letmerep/mobile`, or use `scripts/build-android-vm.ps1` on this Windows PC. The first launch requires this native build. The app generates a separate SQLCipher key for each signed-in user and keeps the key in SecureStore. Drafts are stored in that user's encrypted SQLite database. Configure the [email callback and optional code](docs/android-vm-setup.md#email-confirmation-and-password-recovery) before testing. New users enter a display name during profile setup.
+
+On Windows, see the [Android VM setup](docs/android-vm-setup.md). This PC has the free Android Emulator configured; use `scripts/build-android-vm.ps1` to build and install the development app from a short-path copy.
 
 ## Current API
 
@@ -34,7 +38,8 @@ All routes have the `/v1` prefix. Supabase Auth handles sign-up, email confirmat
 |Route|Action|
 |---|---|
 |`GET /health`|Database health|
-|`POST /me/bootstrap`|Create the single User record and register a verified session|
+|`POST /me/session`|Register or resume a verified session and report whether profile setup is needed|
+|`POST /me/bootstrap`|Compatibility route for older app builds|
 |`PUT /me/profile`, `GET /me/profile`|Complete and read profile|
 |`GET /me/privacy`, `PATCH /me/privacy`|Read and change discovery settings|
 |`POST /me/reauth`|Prove password again before enabling a trainer scope|
@@ -46,8 +51,11 @@ All routes have the `/v1` prefix. Supabase Auth handles sign-up, email confirmat
 |`DELETE /trainer-relationships/:id/permissions/:scope`|Immediate client revocation|
 |`DELETE /trainer-relationships/:id`|Either participant ends the link|
 |`GET /trainer/clients`|Active reviewer roster|
+|`GET /workouts/exercises`|Curated exercise variations|
+|`POST /workouts/sync`|Save a completed or voided workout revision with a stable operation ID|
+|`GET /workouts`, `GET /workouts/:id`|Owner-only workout history and detail|
 
-Acceptance creates **zero grants**. Every permission belongs to one relationship. The client alone may enable or revoke it. The current API exposes no client health data, because logging and scoped progress reads have not been built.
+Acceptance creates **zero grants**. Every permission belongs to one relationship. The client alone may enable or revoke it. Workout history is visible only to its owner; trainer workout reads are not implemented.
 
 ## Checks
 
@@ -57,10 +65,10 @@ npm run typecheck -w @letmerep/mobile
 npm run test:api
 ```
 
-The schema test runs the migrations under embedded PostgreSQL. It checks the one-user graph, single active trainer per client, empty grants at acceptance, invalid scope rejection, and denial of direct access to the app schema for the Supabase `authenticated` role. Run the migrations and an HTTP auth test against a disposable Supabase project before inviting users.
+The schema test runs the migrations under embedded PostgreSQL. It checks the relationship constraints, workout revision structure, and denial of direct access to the app schema for the Supabase `authenticated` role. Follow the [Android VM guide](docs/android-vm-setup.md) to test email confirmation, encrypted draft recovery and sync against a development project.
 
 ## Immediate next implementation slice
 
-Follow [the build order](research/18-build-first.md). Add a curated exercise and routine, encrypted local workout draft and sync, session history, and record repair. Then add measurements and scoring, nutrition snapshots, and friend comparisons. Before releasing coach progress reads, enforce the per-scope allowlist and policy version checks described in [the relationship design](research/11-relationships.md).
+Follow [the build order](research/18-build-first.md). Expand the first paused-bench path to named routines, more exercises, record repair, and a two-device conflict flow. Then add measurements and scoring, nutrition snapshots, and friend comparisons. Before releasing coach progress reads, enforce the per-scope allowlist and policy version checks described in [the relationship design](research/11-relationships.md).
 
-The project is a development foundation. It has not been connected to a live Supabase project or deployed. The API currently uses the migration database connection for application queries. Create a restricted runtime database role, transaction scoped ownership policy, incident logging, and production mail configuration before handling real fitness records.
+The development API runs locally against a hosted Supabase project. It currently uses the migration database connection for application queries. Create a restricted runtime database role, transaction scoped ownership policy, incident logging, and production mail configuration before handling real fitness records.

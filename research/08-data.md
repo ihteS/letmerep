@@ -34,7 +34,7 @@ Each table has id UUID primary key and created_at timestamptz unless **PK** repl
 
 |Table|Columns and constraints|
 |---|---|
-|users|id also FK to auth.users.id, status, adult_confirmed_at, onboarding_completed_at?, closed_at?. No type or trainer role. Disable first, unlink auth last.|
+|users|id also FK to auth.users.id, status, onboarding_completed_at?, closed_at?. No type or trainer role. Disable first, unlink auth last.|
 |profiles|PK user U, handle, display_name, bio?, coaching_description?, years_experience?, open_to_requests. !lower(handle) with normalized restricted alphabet.|
 |preferences|PK user U, timezone, locale, display_units, rest_seconds, pending_timezone?, comparison_age_band?, age_band_as_of?, comparison_category?, training_months?. Optional comparison fields deferred to C.|
 |privacy_settings|PK user U, searchable, allow_friend_requests, allow_trainer_requests, allow_alerts, research_opt_in. All off by default.|

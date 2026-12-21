@@ -38,7 +38,7 @@ Every persisted resource returned to its owner includes id and version. Time fie
 
 |Method and route|Purpose and access|Input|Success|Specific failure|
 |---|---|---|---|---|
-|POST /auth/register|Create User, Public|email, password, adultConfirmed, noticeVersion, locale|202 {verificationPending:true} even if email known|422 age gate, 429|
+|POST /auth/register|Create User, Public|email, password, locale|202 {verificationPending:true} even if email known|429|
 |POST /auth/verify|Confirm email, Public|email, code|SessionToken|401 invalid or expired|
 |POST /auth/resend|Resend code, Public|email|202 {queued:true}|429|
 |POST /auth/login|Sign in, Public|email, password|SessionToken|401 generic, 403 verification needed after valid secret|

@@ -5,7 +5,7 @@ create table if not exists app.schema_migrations (version text primary key, appl
 create table app.users (
   id uuid primary key references auth.users(id) on delete restrict,
   status text not null default 'active' check (status in ('active','closing','closed')),
-  adult_confirmed_at timestamptz not null,
+  adult_confirmed_at timestamptz,
   onboarding_completed_at timestamptz,
   closed_at timestamptz,
   created_at timestamptz not null default now()

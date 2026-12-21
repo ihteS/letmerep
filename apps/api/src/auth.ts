@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, HttpException, Injectable, SetMetadata } from '@nestjs/common';
+import { CanActivate, ExecutionContext, HttpException, Inject, Injectable, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { Db } from './db.js';
@@ -14,7 +14,7 @@ export class AuthGuard implements CanActivate {
   private readonly config = readConfig();
   private readonly jwks = createRemoteJWKSet(new URL('/auth/v1/.well-known/jwks.json', this.config.SUPABASE_URL));
 
-  constructor(private readonly reflector: Reflector, private readonly db: Db) {}
+  constructor(@Inject(Reflector) private readonly reflector: Reflector, @Inject(Db) private readonly db: Db) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     if (this.reflector.getAllAndOverride<boolean>('public', [context.getHandler(), context.getClass()])) return true;

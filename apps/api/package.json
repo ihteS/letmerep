@@ -11,6 +11,7 @@
     "db:migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts"
   },
   "dependencies": {
+    "@fastify/static": "^10.1.12",
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-fastify": "^11.0.0",

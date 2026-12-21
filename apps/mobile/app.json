@@ -18,6 +18,7 @@
           "useSQLCipher": true
         }
       ],
+      "./plugins/withSqlcipherOpenSSL",
       "expo-secure-store",
       "expo-status-bar"
     ]

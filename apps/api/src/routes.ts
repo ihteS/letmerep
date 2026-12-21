@@ -1,13 +1,12 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpException, Param, Patch, Post, Put, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpException, Inject, Param, Patch, Post, Put, Req } from '@nestjs/common';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Db } from './db.js';
 import { Bootstrap, Principal, Public, RequestWithPrincipal } from './auth.js';
 
 const uuid = z.string().uuid();
 const profileInput = z.strictObject({
-  handle: z.string().regex(/^[a-z0-9_]{3,24}$/),
   displayName: z.string().trim().min(1).max(80),
   timezone: z.string().min(1).max(64),
   locale: z.string().min(2).max(16).default('en-IN'),
@@ -48,24 +47,32 @@ async function blocked(db: Db, a: string, b: string): Promise<boolean> {
 
 @Controller('health')
 export class HealthController {
-  constructor(private readonly db: Db) {}
+  constructor(@Inject(Db) private readonly db: Db) {}
   @Public() @Get()
   async get() { await this.db.health(); return { status: 'ok' }; }
 }
 
 @Controller('me')
 export class MeController {
-  constructor(private readonly db: Db) {}
+  constructor(@Inject(Db) private readonly db: Db) {}
+
+  @Bootstrap() @Post('session')
+  async session(@Req() req: RequestWithPrincipal) {
+    return this.openSession(req.principal);
+  }
 
   @Bootstrap() @Post('bootstrap')
   async bootstrap(@Req() req: RequestWithPrincipal, @Body() body: unknown) {
     const input = parse(z.strictObject({ adultConfirmed: z.literal(true), noticeVersion: z.string().min(1).max(40) }), body);
-    const p = req.principal;
+    return this.openSession(req.principal, input.noticeVersion);
+  }
+
+  private async openSession(p: Principal, noticeVersion?: string) {
     const confirmed = await sql<{ email_confirmed_at: Date | null }>`select email_confirmed_at from auth.users where id = ${p.id}::uuid`.execute(this.db.sql);
     if (!confirmed.rows[0]?.email_confirmed_at) throw new ForbiddenException('Verified email required');
     const onboardingRequired=await this.db.sql.transaction().execute(async (tx) => {
       const inserted = await tx.insertInto('users')
-        .values({ id: p.id, status: 'active', adult_confirmed_at: new Date(), onboarding_completed_at: null, closed_at: null, created_at: new Date() })
+        .values({ id: p.id, status: 'active', adult_confirmed_at: noticeVersion ? new Date() : null, onboarding_completed_at: null, closed_at: null, created_at: new Date() })
         .onConflict((oc) => oc.column('id').doNothing()).returning('id').executeTakeFirst();
       if (inserted) {
         await tx.insertInto('privacy_settings').values({ user_id: p.id, searchable: false, allow_friend_requests: false, allow_trainer_requests: false, allow_alerts: false, research_opt_in: false }).execute();
@@ -74,16 +81,16 @@ export class MeController {
       if (row.status !== 'active') throw new ForbiddenException();
       const controlExpiry = new Date(Date.now() + 30 * 86400_000);
       await tx.insertInto('session_controls').values({ provider_session_id: p.sessionId, owner_id: p.id, revoked_at: null, expires_at: controlExpiry, reauthenticated_at: null })
-        .onConflict((oc) => oc.column('provider_session_id').doUpdateSet({ expires_at: controlExpiry })).execute();
-      if(inserted) {
-        const hash=createHash('sha256').update(p.id+input.noticeVersion).digest('hex');
+        .onConflict((oc) => oc.column('provider_session_id').doNothing()).execute();
+      if(inserted && noticeVersion) {
+        const hash=createHash('sha256').update(p.id+noticeVersion).digest('hex');
         await sql`insert into app.consent_events(user_id,purpose,notice_version,locale,action,receipt_hash)
-          values(${p.id}::uuid,'account',${input.noticeVersion},'en-IN','grant',${hash})`.execute(tx);
+          values(${p.id}::uuid,'account',${noticeVersion},'en-IN','grant',${hash})`.execute(tx);
       }
       const profile=await tx.selectFrom('profiles').select('user_id').where('user_id','=',p.id).executeTakeFirst();
       return !profile;
     });
-    return { userId: p.id, onboardingRequired };
+    return { userId: p.id, onboardingRequired, adultConfirmationRequired: false };
   }
 
   @Post('reauth')
@@ -126,26 +133,31 @@ export class MeController {
     const p = actor(req), input = parse(profileInput, body);
     const zone = await sql<{ valid: boolean }>`select exists(select 1 from pg_timezone_names where name=${input.timezone}) as valid`.execute(this.db.sql);
     if (!zone.rows[0]?.valid) throw new BadRequestException('Unknown timezone');
+    const save = () => this.db.sql.transaction().execute(async (tx) => {
+      // Generate an opaque handle on insert and preserve it across display name edits.
+      await tx.insertInto('profiles').values({
+        user_id: p.id, handle: randomBytes(12).toString('hex'), display_name: input.displayName,
+        bio: null, coaching_description: null, open_to_requests: false,
+      }).onConflict((oc) => oc.column('user_id').doUpdateSet({ display_name: input.displayName })).execute();
+      await tx.insertInto('preferences').values({ user_id: p.id, timezone: input.timezone, locale: input.locale, display_units: input.units, rest_seconds: 90 })
+        .onConflict((oc) => oc.column('user_id').doUpdateSet({ timezone: input.timezone, locale: input.locale, display_units: input.units })).execute();
+      await tx.updateTable('users').set({ onboarding_completed_at: new Date() }).where('id', '=', p.id).execute();
+    });
     try {
-      await this.db.sql.transaction().execute(async (tx) => {
-        await tx.insertInto('profiles').values({ user_id: p.id, handle: input.handle, display_name: input.displayName, bio: null, coaching_description: null, open_to_requests: false })
-          .onConflict((oc) => oc.column('user_id').doUpdateSet({ handle: input.handle, display_name: input.displayName })).execute();
-        await tx.insertInto('preferences').values({ user_id: p.id, timezone: input.timezone, locale: input.locale, display_units: input.units, rest_seconds: 90 })
-          .onConflict((oc) => oc.column('user_id').doUpdateSet({ timezone: input.timezone, locale: input.locale, display_units: input.units })).execute();
-        await tx.updateTable('users').set({ onboarding_completed_at: new Date() }).where('id', '=', p.id).execute();
-      });
+      await save();
     } catch (error) {
-      if ((error as { code?: string }).code === '23505') throw new ConflictException('Handle already in use');
-      throw error;
+      const dbError = error as { code?: string; constraint?: string };
+      if (dbError.code !== '23505' || dbError.constraint !== 'profiles_handle_uq') throw error;
+      await save();
     }
-    return { handle: input.handle, displayName: input.displayName, timezone: input.timezone, locale: input.locale, units: input.units };
+    return { displayName: input.displayName, timezone: input.timezone, locale: input.locale, units: input.units };
   }
 
   @Get('profile')
   async profile(@Req() req: RequestWithPrincipal) {
     const p = actor(req);
     return this.db.sql.selectFrom('profiles').innerJoin('preferences','preferences.user_id','profiles.user_id')
-      .select(['profiles.handle','profiles.display_name','profiles.bio','profiles.coaching_description','preferences.timezone','preferences.locale','preferences.display_units'])
+      .select(['profiles.display_name','profiles.bio','profiles.coaching_description','preferences.timezone','preferences.locale','preferences.display_units'])
       .where('profiles.user_id','=',p.id).executeTakeFirst();
   }
 
@@ -170,7 +182,7 @@ export class MeController {
 
 @Controller()
 export class TrainerController {
-  constructor(private readonly db: Db) {}
+  constructor(@Inject(Db) private readonly db: Db) {}
 
   @Post('trainer-requests')
   async request(@Req() req: RequestWithPrincipal, @Body() body: unknown) {
@@ -328,7 +340,7 @@ export class TrainerController {
   async clients(@Req() req:RequestWithPrincipal) {
     const p=actor(req);
     return this.db.sql.selectFrom('trainer_relationships').innerJoin('profiles','profiles.user_id','trainer_relationships.client_user_id')
-      .select(['trainer_relationships.id','profiles.handle','profiles.display_name','trainer_relationships.policy_version'])
+      .select(['trainer_relationships.id','profiles.display_name','trainer_relationships.policy_version'])
       .where('trainer_relationships.trainer_user_id','=',p.id).where('trainer_relationships.status','=','active').limit(100).execute();
   }
 }

@@ -1,7 +1,20 @@
+import 'react-native-url-polyfill/auto';
 import { AppState } from 'react-native';
+import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { createClient } from '@supabase/supabase-js';
-import 'react-native-url-polyfill/auto';
+
+// Supabase's PKCE flow needs WebCrypto on Android, including in Hermes.
+if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true });
+if (!globalThis.crypto.getRandomValues) Object.assign(globalThis.crypto, { getRandomValues: Crypto.getRandomValues });
+if (!globalThis.crypto.subtle) {
+  Object.assign(globalThis.crypto, { subtle: {
+    digest(algorithm: string, bytes: Uint8Array<ArrayBuffer>) {
+      if (algorithm !== 'SHA-256') throw new Error('Unsupported digest');
+      return Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, bytes);
+    },
+  } });
+}
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -31,8 +44,9 @@ const storage = {
   },
 };
 
+export const redirectTo = 'letmerep://auth/callback';
 export const supabase = createClient(url, key, {
-  auth: { storage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
+  auth: { storage, flowType: 'pkce', autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
 });
 AppState.addEventListener('change', (state) => {
   if (state === 'active') supabase.auth.startAutoRefresh();
@@ -46,8 +60,17 @@ export async function api(path: string, options: RequestInit = {}) {
   if (!endpoint) throw new Error('Set EXPO_PUBLIC_API_URL');
   const response = await fetch(endpoint + path, {
     ...options,
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session.access_token}`, ...options.headers },
+    headers: {
+      ...(options.body != null ? { 'Content-Type': 'application/json' } : {}),
+      Authorization: `Bearer ${data.session.access_token}`,
+      ...options.headers,
+    },
   });
-  if (!response.ok) throw new Error(`API ${response.status}: ${await response.text()}`);
-  return response.json();
+  if (!response.ok) throw new ApiError(response.status);
+  const text = await response.text();
+  return text ? JSON.parse(text) : null;
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number) { super(`API ${status}`); }
 }

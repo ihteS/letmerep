@@ -1,9 +1,9 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pg from 'pg';
-import { readConfig } from '../src/config.js';
+import { databaseOptions } from '../src/config.js';
 
-const pool = new pg.Pool({ connectionString: readConfig().DATABASE_URL, max: 1 });
+const pool = new pg.Pool({ ...databaseOptions(), max: 1 });
 const root = resolve(import.meta.dirname, '../migrations');
 try {
   const client = await pool.connect();

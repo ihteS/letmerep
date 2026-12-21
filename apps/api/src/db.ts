@@ -1,10 +1,10 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import { Pool } from 'pg';
-import { readConfig } from './config.js';
+import { databaseOptions } from './config.js';
 
 export interface Database {
-  users: { id: string; status: string; adult_confirmed_at: Date; onboarding_completed_at: Date | null; closed_at: Date | null; created_at: Date };
+  users: { id: string; status: string; adult_confirmed_at: Date | null; onboarding_completed_at: Date | null; closed_at: Date | null; created_at: Date };
   profiles: { user_id: string; handle: string; display_name: string; bio: string | null; coaching_description: string | null; open_to_requests: boolean };
   preferences: { user_id: string; timezone: string; locale: string; display_units: string; rest_seconds: number };
   privacy_settings: { user_id: string; searchable: boolean; allow_friend_requests: boolean; allow_trainer_requests: boolean; allow_alerts: boolean; research_opt_in: boolean };
@@ -23,7 +23,7 @@ export class Db implements OnModuleDestroy {
   readonly sql: Kysely<Database>;
 
   constructor() {
-    this.pool = new Pool({ connectionString: readConfig().DATABASE_URL, max: 10, options: '-c search_path=app,public', ssl: process.env.PGSSL === 'true' ? { rejectUnauthorized: true } : undefined });
+    this.pool = new Pool({ ...databaseOptions(), max: 10, options: '-c search_path=app,public' });
     this.sql = new Kysely<Database>({ dialect: new PostgresDialect({ pool: this.pool }) });
   }
 

@@ -290,7 +290,7 @@ pre{font:14px/1.55 Consolas,'Courier New',monospace;overflow:auto;background:#15
 <h3>Identity and governance</h3>
 <div class="wide" tabindex="0"><table class="c2"><thead><tr><th>Table</th><th>Columns and constraints</th></tr>
 </thead><tbody>
-<tr><td>users</td><td>id also FK to auth.users.id, status, adult_confirmed_at, onboarding_completed_at?, closed_at?. No type or trainer role. Disable first, unlink auth last.</td></tr>
+<tr><td>users</td><td>id also FK to auth.users.id, status, onboarding_completed_at?, closed_at?. No type or trainer role. Disable first, unlink auth last.</td></tr>
 <tr><td>profiles</td><td>PK user U, handle, display_name, bio?, coaching_description?, years_experience?, open_to_requests. !lower(handle) with normalized restricted alphabet.</td></tr>
 <tr><td>preferences</td><td>PK user U, timezone, locale, display_units, rest_seconds, pending_timezone?, comparison_age_band?, age_band_as_of?, comparison_category?, training_months?. Optional comparison fields deferred to C.</td></tr>
 <tr><td>privacy_settings</td><td>PK user U, searchable, allow_friend_requests, allow_trainer_requests, allow_alerts, research_opt_in. All off by default.</td></tr>
@@ -417,7 +417,7 @@ pre{font:14px/1.55 Consolas,'Courier New',monospace;overflow:auto;background:#15
 <h3>Authentication, settings and rights</h3>
 <div class="wide" tabindex="0"><table class="c5"><thead><tr><th>Method and route</th><th>Purpose and access</th><th>Input</th><th>Success</th><th>Specific failure</th></tr>
 </thead><tbody>
-<tr><td>POST /auth/register</td><td>Create User, Public</td><td>email, password, adultConfirmed, noticeVersion, locale</td><td>202 {verificationPending:true} even if email known</td><td>422 age gate, 429</td></tr>
+<tr><td>POST /auth/register</td><td>Create User, Public</td><td>email, password, locale</td><td>202 {verificationPending:true} even if email known</td><td>429</td></tr>
 <tr><td>POST /auth/verify</td><td>Confirm email, Public</td><td>email, code</td><td>SessionToken</td><td>401 invalid or expired</td></tr>
 <tr><td>POST /auth/resend</td><td>Resend code, Public</td><td>email</td><td>202 {queued:true}</td><td>429</td></tr>
 <tr><td>POST /auth/login</td><td>Sign in, Public</td><td>email, password</td><td>SessionToken</td><td>401 generic, 403 verification needed after valid secret</td></tr>
@@ -613,7 +613,7 @@ pre{font:14px/1.55 Consolas,'Courier New',monospace;overflow:auto;background:#15
 </tbody></table></div>
 <h3>Consent and user rights</h3>
 <p>Give a standalone, readable notice before collection that identifies the operator, each data category and purpose, necessary providers, recipients, retention, withdrawal effects and grievance channels. Provide accessible language choices under applicable law. Treat logging, analytics beyond operations, competition research, sharing with a named person, notifications, wearable import and future image inference as distinct purposes. No pre-ticked optional consent. Log notice version, locale, decision, purpose and timestamp. Make withdrawal as easy as enabling. Research withdrawal excludes future use and triggers review of identifiable historical outputs.</p>
-<p>Limit the pilot to adults 18+. Do not collect government ID by default. Test age assurance and escalation when age is uncertain, block onboarding when ineligible and obtain legal review of proportionate measures. Before admitting children assess verifiable parental consent, tracking and advertising restrictions and safety design. No in-app advertising or sale of health profiles.</p>
+<p>Do not collect government ID by default. Review the privacy and safety requirements that apply to younger users before launch, including consent, tracking and advertising restrictions. No in-app advertising or sale of health profiles.</p>
 <p>Provide access summary, corrections, erasure, grievance escalation and arrangements for nomination as applicable. Publish a response timeline and accountable contact. Build a tracked inbox with verified support for nomination, appeal and offline requests. Offer JSON/CSV plus units, timestamps, source editions and algorithm explanations as a product benefit. Remove other people’s data from exports. Reauthenticate, encrypt in storage, stream through an authenticated endpoint, record access and expire in 24 hours.</p>
 <h3>Defensive requirements</h3>
 <ul><li><strong>Identity.</strong> Use managed verified email auth and protected recovery. Follow <a href="https://pages.nist.gov/800-63-4/sp800-63b.html">NIST guidance</a> for password-only login with 15-character minimum, support at least 64 characters and password managers, block compromised choices, rate-limit by account and network, avoid composition rules and scheduled resets. Confirm provider enforcement including direct signup paths. No password storage in the app. Require MFA for privileged grants, prefer phishing-resistant factors where supported. Step up for export, account deletion and wider grants.</li>

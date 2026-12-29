@@ -53,9 +53,10 @@ AppState.addEventListener('change', (state) => {
   else supabase.auth.stopAutoRefresh();
 });
 
-export async function api(path: string, options: RequestInit = {}) {
+export async function api(path: string, options: RequestInit = {}, expectedOwner?: string) {
   const { data, error } = await supabase.auth.getSession();
   if (error || !data.session) throw new Error('Sign in required');
+  if (expectedOwner && data.session.user.id !== expectedOwner) throw new ApiError(401);
   const endpoint = process.env.EXPO_PUBLIC_API_URL;
   if (!endpoint) throw new Error('Set EXPO_PUBLIC_API_URL');
   const response = await fetch(endpoint + path, {

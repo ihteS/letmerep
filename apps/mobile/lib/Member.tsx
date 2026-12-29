@@ -70,6 +70,7 @@ export function Member({ owner, signOut }: { owner: string; signOut: () => Promi
     finally { setBusy(false); }
   }
 
+  if (state === 'ready') return <WorkoutPanel ownerId={owner} exit={leave} exiting={busy} message={message} />;
   return <Page action={<Link title="Sign out" disabled={busy} onPress={leave} />}>
     {state === 'loading' && <ActivityIndicator accessibilityLabel="Loading your account" color="#c1f57b" />}
     {state === 'profile' && <>
@@ -80,6 +81,5 @@ export function Member({ owner, signOut }: { owner: string; signOut: () => Promi
     <Notice message={message} />
     {state === 'profile' && <Primary title="Save and continue" busy={busy} onPress={save} />}
     {state === 'retry' && <Primary title="Try again" busy={busy} onPress={() => { setState('loading'); setMessage(''); setAttempt(n => n + 1); }} />}
-    {state === 'ready' && <WorkoutPanel ownerId={owner} />}
   </Page>;
 }

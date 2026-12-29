@@ -1,17 +1,99 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
+import { Kysely, PostgresDialect } from 'kysely';
+import { randomUUID } from 'node:crypto';
+import { WorkoutController } from '../src/workouts.js';
+import type { Db, Database } from '../src/db.js';
+import { bench, complete, demoExercises, duration, repeat, restore, starterRoutine, syncBody, targets, timeline } from '../../mobile/lib/training.js';
+
+async function migrate(db: PGlite) {
+  const folder = resolve(import.meta.dirname, '../migrations');
+  for (const name of readdirSync(folder).filter(file => /^\d+.*\.sql$/.test(file)).sort())
+    await db.exec(readFileSync(resolve(folder,name),'utf8'));
+}
+
+test('the sample routine only uses available exercises and starts with empty sets', () => {
+  assert.deepEqual(starterRoutine([bench]), []);
+  const moves = starterRoutine(demoExercises);
+  assert.equal(moves.length, 3);
+  assert.ok(moves.every(move => move.sets.length === 1 && !move.sets[0].done && !move.sets[0].loadKg && !move.sets[0].reps));
+  assert.equal(duration(-1), '0:00');
+  assert.equal(duration(90_500), '1:30');
+  assert.equal(duration(3_661_000), '1:01:01');
+});
+
+test('repeat, retry, and recover an ordered workout without counting unchecked targets', async () => {
+  const db = new PGlite();
+  // Adapt the pg client calls used by Kysely to the embedded PostgreSQL connection.
+  const pool = {
+    async connect() { return { query: db.query.bind(db), release() {} }; },
+    async end() { await db.close(); },
+  };
+  const sql = new Kysely<Database>({ dialect: new PostgresDialect({ pool: pool as unknown as Db['pool'] }) });
+  const api = new WorkoutController({ sql } as Db);
+  try {
+    await db.exec('create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);');
+    await migrate(db);
+    const id = randomUUID();
+    await db.query('insert into auth.users(id) values($1)', [id]);
+    await db.query('insert into app.users(id) values($1)', [id]);
+    const req = { headers: {}, principal: { id, sessionId: randomUUID(), exp: 0, active: true } };
+    const exercises = await api.exercises(req);
+    assert.deepEqual(exercises.map(({ id, label }) => ({ id, label })), demoExercises);
+    const squat = exercises.find(e => e.label === 'Barbell back squat')!;
+    const legacy = { sessionId: randomUUID(), operationId: randomUUID(), startedAt: '2025-05-01T20:00:00Z',
+      endedAt: '2025-05-01T20:20:00Z', sourceZone: 'Asia/Kolkata', sets: [{ reps: '5', loadKg: '62.5' }] };
+    const pending = restore(legacy);
+    assert.ok('operationId' in pending);
+    assert.equal(pending.operationId, legacy.operationId);
+    const overdue = restore({ ...legacy, endedAt: '2025-05-03T20:20:00Z' });
+    assert.ok('sessionId' in overdue);
+    assert.equal(overdue.moves[0].sets[0].loadKg, '62.5');
+    const original = syncBody(pending);
+    await api.sync(req, original);
+    assert.equal((await api.sync(req, syncBody(JSON.parse(JSON.stringify(pending))))).replayed, true);
+    const draft = { sessionId: randomUUID(), startedAt: legacy.startedAt, sourceZone: legacy.sourceZone,
+      restUntil: null, moves: [bench, squat, bench].map((exercise,i) => ({ ...exercise, sets: [
+        { reps: String(i + 1), loadKg: '62.525', done: true },
+        { reps: '', loadKg: '', done: false },
+        { reps: '8', loadKg: '50', done: true },
+      ] })) };
+    const body = syncBody(complete(draft, randomUUID(), legacy.endedAt));
+    await assert.rejects(api.sync(req, { ...body, moves: [body.moves[0], { ...body.moves[1], variationId: randomUUID() }] }), /Unknown exercise/);
+    assert.equal((await api.history(req)).length, 1);
+    await api.sync(req, body);
+    const row = (await api.history(req)).find(r => r.id === draft.sessionId)!;
+    assert.equal(row.local_day, '2025-05-02');
+    assert.equal(row.source_zone, legacy.sourceZone);
+    const history = JSON.parse(JSON.stringify(await api.history(req)));
+    const ordered = timeline([pending], [...history, { ...row, id: 'newer', started_at: '2025-05-02T00:00:00Z' }]);
+    assert.equal(ordered[0].id, 'newer');
+    assert.equal(ordered.length, 3);
+    const offline = ordered.find(entry => entry.id === pending.id)!;
+    assert.equal(offline.revision, 0);
+    assert.equal(offline.local_day, row.local_day);
+    assert.equal(row.move_count, 3);
+    assert.equal(row.first_exercise, bench.label);
+    assert.equal(row.set_count, 6);
+    const detail = await api.detail(req, draft.sessionId);
+    assert.deepEqual(detail.moves.map(m => m.variationId), [bench.id, squat.id, bench.id]);
+    assert.deepEqual(detail.moves.map(m => m.sets.map(s => s.reps)), [[1,8],[2,8],[3,8]]);
+    const next = repeat(JSON.parse(JSON.stringify(detail)));
+    assert.equal(next[0].sets[0].loadKg, '62.525');
+    assert.throws(() => complete({ ...draft, moves: next }, randomUUID(), legacy.endedAt), /Check off/);
+    assert.ok(targets(draft.moves).every(m => m.sets.every(set => !set.done)));
+    await assert.rejects(api.detail({ ...req, principal: { ...req.principal, id: randomUUID() } }, row.id), /unavailable/);
+  } finally { await sql.destroy(); }
+});
 
 test('one user can coach several people and be someone else’s client, with no automatic grants', async () => {
   const db = new PGlite();
   try {
     await db.exec('create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);');
-    const folder = resolve(import.meta.dirname, '../migrations');
-    for (const name of ['001_identity.sql','002_relationships.sql','003_reauth.sql','004_workouts.sql','005_optional_legacy_age.sql']) {
-      await db.exec(readFileSync(resolve(folder,name),'utf8'));
-    }
+    await migrate(db);
     const ids = ['00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000003','00000000-0000-4000-8000-000000000004'];
     for (const id of ids) {
       await db.query('insert into auth.users(id,email_confirmed_at) values($1,now())',[id]);
@@ -47,9 +129,9 @@ test('workout revisions preserve prior sets and reject invalid records', async (
   const db = new PGlite();
   try {
     await db.exec('create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);');
-    const folder = resolve(import.meta.dirname, '../migrations');
-    for (const name of ['001_identity.sql','002_relationships.sql','003_reauth.sql','004_workouts.sql','005_optional_legacy_age.sql'])
-      await db.exec(readFileSync(resolve(folder,name),'utf8'));
+    await migrate(db);
+    const catalogue = await db.query('select distinct protocol_code from app.exercise_versions');
+    assert.ok(catalogue.rows.length >= 16);
     const owner='00000000-0000-4000-8000-000000000001';
     const other='00000000-0000-4000-8000-000000000002';
     for (const id of [owner,other]) {

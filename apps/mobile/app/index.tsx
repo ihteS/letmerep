@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator } from 'react-native';
+import { ActivityIndicator, Text } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, supabase } from '../lib/auth';
-import { AuthForm } from '../lib/AuthForm';
-import { Page } from '../lib/AuthUI';
+import { AuthForm, DemoButton } from '../lib/AuthForm';
+import { Page, s } from '../lib/AuthUI';
+import { WorkoutPanel } from '../lib/WorkoutPanel';
 import { Member } from '../lib/Member';
 
 export default function Home() {
@@ -11,7 +12,16 @@ export default function Home() {
   const [owner, setOwner] = useState<string | null | undefined>();
   const [recovery, setRecovery] = useState(false);
   const [failedLink, setFailedLink] = useState(false);
+  const [demo, setDemo] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const openDemo = () => setDemo(true);
   const handled = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (owner !== undefined) return;
+    const timeout = setTimeout(() => setSlow(true), 2000);
+    return () => clearTimeout(timeout);
+  }, [owner]);
 
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
@@ -25,6 +35,7 @@ export default function Home() {
 
   useEffect(() => {
     if (!code && !linkError) { handled.current = null; return; }
+    setDemo(false);
     if (owner === undefined || handled.current === (code ?? 'error')) return;
     handled.current = code ?? 'error';
     async function finishLink() {
@@ -46,8 +57,17 @@ export default function Home() {
     if (error) throw error;
   }
 
-  if (owner === undefined || code || linkError) return <Page><ActivityIndicator color="#c1f57b" /></Page>;
+  if (__DEV__ && demo && !code && !linkError && !recovery) {
+    return <WorkoutPanel key="demo" ownerId="demo" exit={() => setDemo(false)} />;
+  }
+  if (owner === undefined || code || linkError) return <Page>
+    <ActivityIndicator color="#c1f57b" accessibilityLabel="Checking your session" />
+    {slow && !code && !linkError && <>
+      <Text style={[s.body, { marginTop: 16, textAlign: 'center' }]}>Still checking your session. This can take a moment when the connection is slow.</Text>
+      {__DEV__ && <DemoButton open={openDemo} />}
+    </>}
+  </Page>;
   if (owner && !recovery) return <Member key={owner} owner={owner} signOut={leave} />;
   return <AuthForm key={recovery ? 'reset' : failedLink ? 'expired' : 'auth'} recovery={recovery}
-    linkError={failedLink} cancelRecovery={leave} passwordChanged={() => setRecovery(false)} />;
+    linkError={failedLink} cancelRecovery={leave} passwordChanged={() => setRecovery(false)} openDemo={openDemo} />;
 }

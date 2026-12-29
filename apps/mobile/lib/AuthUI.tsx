@@ -3,21 +3,25 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const lime = '#c1f57b';
+export function Brand({ action }: { action?: ReactNode }) {
+  return <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, transform: [{ skewX: '-14deg' }] }}>
+      {[14, 26, 20].map(height => <View key={height} style={{ height, width: 6, borderRadius: 2, backgroundColor: lime }} />)}
+    </View>
+    <Text numberOfLines={1} adjustsFontSizeToFit style={{ flex: 1, color: '#f1faf6', fontSize: 22, fontWeight: '900', letterSpacing: -0.8, marginLeft: 11, marginRight: 12 }}>LetMeRep</Text>
+    {action && <View style={{ marginRight: __DEV__ ? 56 : 0 }}>{action}</View>}
+  </View>;
+}
+
 export function Page({ children, action }: { children: ReactNode; action?: ReactNode }) {
   const insets = useSafeAreaInsets();
   return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: '#0a2022' }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <StatusBar barStyle="light-content" />
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{
-      paddingTop: insets.top + 24, paddingBottom: insets.bottom + 28, paddingHorizontal: 24,
+      paddingTop: insets.top + 12, paddingBottom: insets.bottom + 28, paddingHorizontal: 24,
       flexGrow: 1, width: '100%', maxWidth: 500, alignSelf: 'center',
     }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 44 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, transform: [{ skewX: '-14deg' }] }}>
-          {[14, 26, 20].map(height => <View key={height} style={{ height, width: 6, borderRadius: 2, backgroundColor: lime }} />)}
-        </View>
-        <Text style={{ flex: 1, color: '#f1faf6', fontSize: 22, fontWeight: '900', letterSpacing: -0.8, marginLeft: 11 }}>LetMeRep</Text>
-        {action}
-      </View>
+      <View style={{ marginBottom: 30 }}><Brand action={action} /></View>
       {children}
     </ScrollView>
   </KeyboardAvoidingView>;
@@ -30,7 +34,7 @@ export function Header({ title, hint }: { title: string; hint: string }) {
   </View>;
 }
 
-export function Field({ label, secret, ...props }: TextInputProps & { label: string; secret?: boolean }) {
+export function Field({ label, secret, ...props }: TextInputProps & { label: string; secret?: boolean; ref?: React.Ref<React.ComponentRef<typeof TextInput>> }) {
   const [visible, setVisible] = useState(false);
   const [focus, setFocus] = useState(false);
   return <View style={{ marginBottom: 17 }}>
@@ -51,7 +55,7 @@ export function Field({ label, secret, ...props }: TextInputProps & { label: str
 type Action = { title: string; onPress: () => void; disabled?: boolean };
 export function Link({ title, onPress, disabled }: Action) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
-    style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', opacity: disabled || pressed ? 0.55 : 1 })}>
+    style={({ pressed }) => ({ minHeight: 48, minWidth: 48, justifyContent: 'center', opacity: disabled || pressed ? 0.55 : 1 })}>
     <Text style={s.link}>{title}</Text>
   </Pressable>;
 }

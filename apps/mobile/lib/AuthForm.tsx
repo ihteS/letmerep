@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, Text, View } from 'react-native';
+import { Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import { redirectTo, supabase } from './auth';
 import { Field, Header, Link, Notice, Page, Primary, s } from './AuthUI';
+export function DemoButton({ open }: { open: () => void }) {
+  return <Pressable accessibilityRole="button" onPress={open}
+    style={({ pressed }) => [s.input, { padding: 16, marginTop: 20, opacity: pressed ? 0.7 : 1 }]}>
+    <View style={{ flex: 1 }}>
+      <Text style={[s.label, { fontSize: 16, marginBottom: 3 }]}>Try a demo workout</Text>
+      <Text style={s.body}>Test data stays on this device.</Text>
+    </View>
+    <Text style={[s.link, { fontSize: 22 }]}>→</Text>
+  </Pressable>;
+}
 
 type Step = 'login' | 'register' | 'verify' | 'forgot' | 'recover' | 'newPassword';
 const minimum = 15;
@@ -26,10 +36,12 @@ function authMessage(error: unknown): string {
   }
 }
 
-export function AuthForm({ recovery, linkError, cancelRecovery, passwordChanged }: {
+export function AuthForm({ recovery, linkError, cancelRecovery, passwordChanged, openDemo }: {
+  openDemo: () => void;
   recovery: boolean; linkError: boolean; cancelRecovery: () => Promise<void>; passwordChanged: () => void;
 }) {
   const [step, setStep] = useState<Step>(recovery ? 'newPassword' : 'login');
+  const passwordField = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -138,10 +150,11 @@ export function AuthForm({ recovery, linkError, cancelRecovery, passwordChanged 
     <Header title={title} hint={hint} />
     {!sent && step !== 'newPassword' && <Field label="Email" autoComplete="email" inputMode="email"
       value={email} editable={!busy} onChangeText={setEmail} placeholder="you@example.com"
-      returnKeyType={step === 'forgot' ? 'send' : 'next'} onSubmitEditing={step === 'forgot' ? send : undefined} />}
-    {(fresh || step === 'login') && <Field key={step} secret label={step === 'newPassword' ? 'New password' : 'Password'}
+      returnKeyType={step === 'forgot' ? 'send' : 'next'} submitBehavior={step === 'forgot' ? 'blurAndSubmit' : 'submit'}
+      onSubmitEditing={step === 'forgot' ? send : () => passwordField.current?.focus()} />}
+    {(fresh || step === 'login') && <Field ref={passwordField} key={step} secret label={step === 'newPassword' ? 'New password' : 'Password'}
       autoComplete={fresh ? 'new-password' : 'current-password'} value={password} editable={!busy} onChangeText={setPassword}
-      placeholder={fresh ? 'At least 15 characters' : 'Enter your password'} onSubmitEditing={send} returnKeyType="done" />}
+      placeholder={fresh ? '15+ characters' : 'Your password'} onSubmitEditing={send} returnKeyType="done" />}
     {step === 'login' && <View style={{ alignSelf: 'flex-end', marginTop: -13 }}>
       <Link title="Forgot password?" onPress={() => go('forgot')} disabled={busy} />
     </View>}
@@ -160,5 +173,6 @@ export function AuthForm({ recovery, linkError, cancelRecovery, passwordChanged 
       <Link disabled={busy} title={step === 'login' ? 'Create account' : signup ? 'Sign in' : 'Back to sign in'}
         onPress={() => recovery ? void run(cancelRecovery) : go(step === 'login' ? 'register' : 'login')} />
     </View>
+    {__DEV__ && step === 'login' && !busy && <DemoButton open={openDemo} />}
   </Page>;
 }

@@ -1,5 +1,5 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, HttpException, Inject, Param, Post, Req } from '@nestjs/common';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { Db } from './db.js';
@@ -72,16 +72,25 @@ export class WorkoutController {
         const next = input.baseRevision + 1;
         await sql`insert into app.session_revisions(session_id,revision,state,started_at,ended_at,source_zone,local_day)
           values(${input.sessionId}::uuid,${next},${input.state},${start},${end},${input.sourceZone},${localDay}::date)`.execute(tx);
-        for (const [moveIndex, move] of input.moves.entries()) {
-          const exists = await sql<{ id: string }>`select id from app.exercise_versions where id=${move.variationId}::uuid`.execute(tx);
-          if (!exists.rows[0]) throw new BadRequestException('Unknown exercise variation');
-          const moveId = randomUUID();
-          await sql`insert into app.session_moves(id,session_id,revision,variation_id,position)
-            values(${moveId}::uuid,${input.sessionId}::uuid,${next},${move.variationId}::uuid,${moveIndex + 1})`.execute(tx);
-          for (const [setIndex, set] of move.sets.entries()) {
-            await sql`insert into app.workout_sets(id,move_id,position,reps,load_g)
-              values(${randomUUID()}::uuid,${moveId}::uuid,${setIndex + 1},${set.reps},${set.loadG})`.execute(tx);
-          }
+        if (input.moves.length) {
+          // One round trip for the entire ordered workout, including repeated variations.
+          const saved = await sql<{ count: number }>`
+            with moves as (
+              select position::int, (value->>'variationId')::uuid as variation, value->'sets' as sets
+              from jsonb_array_elements(${JSON.stringify(input.moves)}::jsonb) with ordinality as m(value,position)
+            ), inserted as (
+              insert into app.session_moves(id,session_id,revision,variation_id,position)
+              select gen_random_uuid(),${input.sessionId}::uuid,${next},v.id,m.position
+              from moves m join app.exercise_versions v on v.id=m.variation
+              returning id,position
+            ), entries as (
+              insert into app.workout_sets(id,move_id,position,reps,load_g)
+              select gen_random_uuid(),i.id,s.position::int,(s.value->>'reps')::int,(s.value->>'loadG')::int
+              from inserted i join moves m using(position)
+              cross join lateral jsonb_array_elements(m.sets) with ordinality as s(value,position)
+            )
+            select count(*)::int as count from inserted`.execute(tx);
+          if (saved.rows[0].count !== input.moves.length) throw new BadRequestException('Unknown exercise variation');
         }
         await sql`update app.sessions set current_rev=${next},deleted_at=${input.state === 'voided' ? end : null}
           where id=${input.sessionId}::uuid`.execute(tx);
@@ -100,15 +109,18 @@ export class WorkoutController {
   @Get()
   async history(@Req() req: RequestWithPrincipal) {
     const owner = this.owner(req);
-    const result = await sql<{ id: string; revision: number; started_at: Date; ended_at: Date; local_day: string; set_count: number }>`
-      select s.id,r.revision,r.started_at,r.ended_at,to_char(r.local_day,'YYYY-MM-DD') as local_day,
-        count(ws.id)::int as set_count
+    const result = await sql<{ id: string; revision: number; started_at: Date; ended_at: Date; source_zone: string; local_day: string;
+      set_count: number; move_count: number; first_exercise: string }>`
+      select s.id,r.revision,r.started_at,r.ended_at,r.source_zone,to_char(r.local_day,'YYYY-MM-DD') as local_day,
+        count(ws.id)::int as set_count, count(distinct m.id)::int as move_count,
+        max(v.label) filter (where m.position=1) as first_exercise
       from app.sessions s
       join app.session_revisions r on r.session_id=s.id and r.revision=s.current_rev
       left join app.session_moves m on m.session_id=r.session_id and m.revision=r.revision
+      left join app.exercise_versions v on v.id=m.variation_id
       left join app.workout_sets ws on ws.move_id=m.id
       where s.owner_id=${owner}::uuid and s.deleted_at is null
-      group by s.id,r.revision,r.started_at,r.ended_at,r.local_day
+      group by s.id,r.revision,r.started_at,r.ended_at,r.source_zone,r.local_day
       order by r.started_at desc limit 100`.execute(this.db.sql);
     return result.rows;
   }

@@ -1,6 +1,6 @@
 # LetMeRep MVP foundation
 
-This repository contains an Android client scaffold, a NestJS API, and five SQL migrations. The [research blueprint](research/README.md) remains the product specification. The implemented slice covers identity, profile setup, private discovery settings, trainer relationships, and a first owner-only workout log. Nutrition logging is next.
+This repository contains an Android client, a NestJS API, and six SQL migrations. The [research blueprint](research/README.md) describes the wider product. The app currently supports authentication, profile setup, private discovery settings, trainer relationships, and an owner-only workout log with offline drafts and reusable routines.
 
 ## Layout
 
@@ -30,6 +30,14 @@ npm run dev:mobile
 Build the SQLCipher enabled development client with `npm run android -w @letmerep/mobile`, or use `scripts/build-android-vm.ps1` on this Windows PC. The first launch requires this native build. The app generates a separate SQLCipher key for each signed-in user and keeps the key in SecureStore. Drafts are stored in that user's encrypted SQLite database. Configure the [email callback and optional code](docs/android-vm-setup.md#email-confirmation-and-password-recovery) before testing. New users enter a display name during profile setup.
 
 On Windows, see the [Android VM setup](docs/android-vm-setup.md). This PC has the free Android Emulator configured; use `scripts/build-android-vm.ps1` to build and install the development app from a short-path copy.
+
+## Training
+
+Open **Workout** and choose from 16 strength exercises. Enter kilograms and reps, then tap the checkmark to complete a set and start a 90-second rest. Tap again to unlock the row. Only checked sets count toward volume and history. Workouts support up to 20 exercise entries and 30 sets per entry.
+
+**Save as routine** stores the exercises and targets on this device. Reuse a name to update a routine. **History** shows recent workouts and lets you repeat them with every set unchecked. A new workout has its own start time and ID.
+
+The encrypted database is separate for each account. Finishing moves the workout into a persistent queue so another workout can start offline. The app retries on launch, on return to the foreground, and after finishing. **Retry sync** runs it manually. The catalogue and the latest 100 history summaries refresh online. Workouts completed here and previously opened details are available offline. Routines stay on this device.
 
 ## Current API
 
@@ -69,6 +77,6 @@ The schema test runs the migrations under embedded PostgreSQL. It checks the rel
 
 ## Immediate next implementation slice
 
-Follow [the build order](research/18-build-first.md). Expand the first paused-bench path to named routines, more exercises, record repair, and a two-device conflict flow. Then add measurements and scoring, nutrition snapshots, and friend comparisons. Before releasing coach progress reads, enforce the per-scope allowlist and policy version checks described in [the relationship design](research/11-relationships.md).
+Follow [the build order](research/18-build-first.md). Add corrections to completed workouts, record repair, routine sync, and a two-device conflict flow. Then add measurements and scoring, nutrition snapshots, and friend comparisons. Before releasing coach progress reads, enforce the per-scope allowlist and policy version checks described in [the relationship design](research/11-relationships.md).
 
 The development API runs locally against a hosted Supabase project. It currently uses the migration database connection for application queries. Create a restricted runtime database role, transaction scoped ownership policy, incident logging, and production mail configuration before handling real fitness records.

@@ -41,9 +41,9 @@ In the development build, select **Try a demo workout** on the sign-in screen. T
 
 The demo uses a separate encrypted database on the VM. It keeps drafts, routines and finished workouts across app restarts. **Exit demo** returns to the normal account flow. Demo workouts never sync or transfer to an account. The demo is unavailable in production builds.
 
-1. Choose **Add exercise** and search for `press bench`. Select Barbell bench press. Enter 62.5 kg, press Next, enter 8 reps and check the set. Check for 500 kg lifted and a 90-second rest.
-2. Add a second set and leave it unchecked. Add exercises, save a routine, then return to Workout. Restart the app and reopen the demo to check the draft and remaining rest time.
-3. Finish the workout and confirm the unchecked set is omitted. Compare **Repeat workout** in History with **Start routine** in Routines. The routine keeps all targets, while the repeat keeps only completed sets. Both start unchecked.
+1. On a fresh demo day, send `Leg press 130kg 12 reps`. Verify one set and 1,560 kg lifted.
+2. Send `10 reps` and check that the weight stays at 130 kg. Tap the second set and change it to `Leg press 125kg 8 reps`. The new total should be 2,560 kg.
+3. Restart the app and reopen the demo. **History** should have both sets in one entry. Use **Save as routine** to store the targets. Any previous routine draft should still be available under **Resume**.
 
 ## Backend needed for signed-in testing
 
@@ -64,6 +64,6 @@ From the repository root, run `npm run db:migrate` on the development project, t
 ## Offline workout check
 
 1. Use a test profile and open Workout online once to cache the exercise catalogue. Keep Metro reachable while simulating an API outage.
-2. Add three exercises, check a set at 62.5 kg, and leave one target unchecked. Save a named routine and finish offline. Confirm that the unchecked target is excluded.
-3. Start the routine and verify all targets are unchecked. Complete a second workout offline. Restart the app and check that both workouts are pending.
+2. Send `Bench 62.5kg 8 reps` and `10 reps` offline. Save the entry as a named routine from History.
+3. Start the routine and verify all targets are unchecked. Check one set and tap **Save checked sets**. Restart the app and check that both workouts are pending and the unchecked target was excluded from the second one.
 4. Restore API access and tap **Retry sync**. Check that History contains each workout once. Open the first entry and repeat it. Confirm the original weights and exercise order, with no sets marked complete.

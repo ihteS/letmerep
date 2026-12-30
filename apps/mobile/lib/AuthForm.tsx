@@ -1,7 +1,9 @@
+import { colors } from './theme';
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import { redirectTo, supabase } from './auth';
 import { Field, Header, Link, Notice, Page, Primary, s } from './AuthUI';
+
 export function DemoButton({ open }: { open: () => void }) {
   return <Pressable accessibilityRole="button" onPress={open}
     style={({ pressed }) => [s.input, { padding: 16, marginTop: 20, opacity: pressed ? 0.7 : 1 }]}>
@@ -18,6 +20,9 @@ const minimum = 15;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function authMessage(error: unknown): string {
+  if ((error as { name?: string })?.name === 'AuthRetryableFetchError') {
+    return 'Can’t reach the sign-in service. Check your connection and try again in a moment.';
+  }
   const code = (error as { code?: string })?.code;
   switch (code) {
     case 'invalid_credentials': return 'Check your email and password, or reset your password.';
@@ -57,6 +62,7 @@ export function AuthForm({ recovery, linkError, cancelRecovery, passwordChanged,
   const verifying = step === 'verify';
   const sent = verifying || step === 'recover';
   const fresh = signup || step === 'newPassword';
+  const charactersLeft = Math.max(0, minimum - Array.from(password).length);
   useEffect(() => {
     if (until <= Date.now()) return;
     const timer = setInterval(() => {
@@ -67,6 +73,7 @@ export function AuthForm({ recovery, linkError, cancelRecovery, passwordChanged,
   }, [until]);
 
   function go(next: Step) {
+    Keyboard.dismiss();
     setCode(''); setUsingCode(false); setMessage('');
     // Keep the entered password in memory only while waiting for the signup link.
     if (next !== 'verify') setPassword('');
@@ -113,7 +120,7 @@ export function AuthForm({ recovery, linkError, cancelRecovery, passwordChanged,
 
   async function submit() {
     if (step !== 'newPassword' && !emailPattern.test(address)) return setMessage('Enter a valid email address.');
-    if (fresh && Array.from(password).length < minimum) return setMessage(`Use at least ${minimum} characters. A few words work well.`);
+    if (fresh && charactersLeft) return setMessage('Try a longer passphrase. A few words work well.');
     if (sent) {
       if (!usingCode) return signIn();
       const token = code.replace(/\s/g, '');
@@ -146,15 +153,20 @@ export function AuthForm({ recovery, linkError, cancelRecovery, passwordChanged,
     recover: ['Check your email', `If an account exists for ${address}, open the reset link on this device.`, ''],
   }[step];
   const send = () => void run(submit);
-  return <Page>
+  return <Page step={step}>
     <Header title={title} hint={hint} />
     {!sent && step !== 'newPassword' && <Field label="Email" autoComplete="email" inputMode="email"
-      value={email} editable={!busy} onChangeText={setEmail} placeholder="you@example.com"
+      value={email} editable={!busy} onChangeText={value => { setEmail(value); setMessage(''); }} placeholder="you@example.com"
       returnKeyType={step === 'forgot' ? 'send' : 'next'} submitBehavior={step === 'forgot' ? 'blurAndSubmit' : 'submit'}
       onSubmitEditing={step === 'forgot' ? send : () => passwordField.current?.focus()} />}
     {(fresh || step === 'login') && <Field ref={passwordField} key={step} secret label={step === 'newPassword' ? 'New password' : 'Password'}
-      autoComplete={fresh ? 'new-password' : 'current-password'} value={password} editable={!busy} onChangeText={setPassword}
-      placeholder={fresh ? '15+ characters' : 'Your password'} onSubmitEditing={send} returnKeyType="done" />}
+      autoComplete={fresh ? 'new-password' : 'current-password'} value={password} editable={!busy} onChangeText={value => { setPassword(value); setMessage(''); }}
+      placeholder={fresh ? 'Choose a passphrase' : 'Your password'} onSubmitEditing={send} returnKeyType="done" />}
+    {fresh && <Text style={[s.body, { marginTop: -8, marginBottom: 12 }, !charactersLeft && { color: colors.ink }]}>
+      {!password ? 'Use at least ' + minimum + ' characters.' : charactersLeft
+        ? charactersLeft + (charactersLeft === 1 ? ' more character needed' : ' more characters needed')
+        : '✓ Minimum length met'}
+    </Text>}
     {step === 'login' && <View style={{ alignSelf: 'flex-end', marginTop: -13 }}>
       <Link title="Forgot password?" onPress={() => go('forgot')} disabled={busy} />
     </View>}

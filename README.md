@@ -1,6 +1,6 @@
 # LetMeRep MVP foundation
 
-This repository contains an Android client, a NestJS API, and six SQL migrations. The [research blueprint](research/README.md) describes the wider product. The app currently supports authentication, profile setup, private discovery settings, trainer relationships, and an owner-only workout log with offline drafts and reusable routines.
+This repository contains an Android client, a NestJS API, and SQL migrations. The [research blueprint](research/README.md) describes the wider product. The app currently supports authentication, profile setup, private discovery settings, trainer relationships, and an owner-only workout log with offline drafts and reusable routines.
 
 ## Layout
 
@@ -23,6 +23,7 @@ For hosted Supabase, use a direct database connection or the session pooler on p
 ```text
 npm install
 npm run db:migrate
+npm run model:setup
 npm run dev:api
 npm run dev:mobile
 ```
@@ -33,11 +34,19 @@ On Windows, see the [Android VM setup](docs/android-vm-setup.md). This PC has th
 
 ## Training
 
-Open **Workout** and choose from 16 strength exercises. Enter kilograms and reps, then tap the checkmark to complete a set and start a 90-second rest. Tap again to unlock the row. Only checked sets count toward volume and history. Workouts support up to 20 exercise entries and 30 sets per entry.
+Open **Workout**, type `Leg press 130kg 12 reps`, and send. The set goes straight into today's log. Send `10 reps` to keep the same exercise and load, `125kg 8 reps` to change the load, or `again` to repeat the last set. `Bench 60kg 3×8` records three sets. Tap a logged set to correct its weight or reps.
+
+Type a new name such as `Bulgarian split squat 25kg 10 reps` to add it to your private exercise list. For bodyweight sets, use `Push-ups 15 reps`. The app remembers the exercise on this device immediately and syncs it with your account. The list icon shows the default exercises and your additions. Each device starts a fresh log on a new local day. A log can hold 20 exercise entries with 30 sets each, then a new entry or log starts automatically.
+
+### Exercise name checks
+
+Run `npm run model:setup` once on the API machine. It downloads [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) (1.12 GB), verifies its checksum and saves it under `dist/models`. The model is excluded from Git. After cleaning that directory run setup again, or point `EXERCISE_MODEL_PATH` at a compatible GGUF file. The API uses [node-llama-cpp](https://node-llama-cpp.withcat.ai/guide/grammar) for CPU inference.
+
+For signed-in users, only the new name goes to the local model. The model checks whether the name sounds like an exercise. This can be wrong. An unrecognized exercise remains usable and displays an unconfirmed status. Pending checks retry on later syncs. The offline demo saves personal names locally and does not contact the API.
 
 **Save as routine** stores the exercises and targets on this device. Reuse a name to update a routine. **History** shows recent workouts and lets you repeat them with every set unchecked. A new workout has its own start time and ID.
 
-The encrypted database is separate for each account. Finishing moves the workout into a persistent queue so another workout can start offline. The app retries on launch, on return to the foreground, and after finishing. **Retry sync** runs it manually. The catalogue and the latest 100 history summaries refresh online. Workouts completed here and previously opened details are available offline. Routines stay on this device.
+The encrypted database is separate for each account. Sending a message or saving checked sets queues a workout revision for sync. The app retries on launch, on return to the foreground, and after saving. **Retry sync** runs it manually. The catalogue and the latest 100 history summaries refresh online. Workouts completed here and previously opened details are available offline. Routines stay on this device.
 
 ## Current API
 
@@ -59,7 +68,8 @@ All routes have the `/v1` prefix. Supabase Auth handles sign-up, email confirmat
 |`DELETE /trainer-relationships/:id/permissions/:scope`|Immediate client revocation|
 |`DELETE /trainer-relationships/:id`|Either participant ends the link|
 |`GET /trainer/clients`|Active reviewer roster|
-|`GET /workouts/exercises`|Curated exercise variations|
+|`GET /workouts/exercises`|Default exercises and the current account’s personal exercises|
+|`POST /workouts/exercises`|Register a personal exercise by label and check its name|
 |`POST /workouts/sync`|Save a completed or voided workout revision with a stable operation ID|
 |`GET /workouts`, `GET /workouts/:id`|Owner-only workout history and detail|
 

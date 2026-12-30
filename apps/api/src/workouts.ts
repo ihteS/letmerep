@@ -4,8 +4,12 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { Db } from './db.js';
 import { RequestWithPrincipal } from './auth.js';
+import { exerciseKey, exerciseSeed, exerciseUUID, validExerciseName } from './exerciseName.js';
+import { verifyExercise, type Verification } from './exerciseAI.js';
 
 const uuid = z.string().uuid();
+type PersonalExercise = { id: string; label: string; verification: Verification };
+const newExercise = z.strictObject({ label: z.string().trim().refine(validExerciseName) });
 const workoutInput = z.strictObject({
   sessionId: uuid,
   operationId: uuid,
@@ -34,10 +38,40 @@ export class WorkoutController {
 
   @Get('exercises')
   async exercises(@Req() req: RequestWithPrincipal) {
-    this.owner(req);
-    const result = await sql<{ id: string; label: string; protocol_code: string }>`
-      select id,label,protocol_code from app.exercise_versions order by label`.execute(this.db.sql);
+    const owner = this.owner(req);
+    const result = await sql<{ id: string; label: string; protocol_code: string; verification: Verification | null }>`
+      select id,label,protocol_code,verification from app.exercise_versions
+      where owner_id is null or owner_id=${owner}::uuid order by label`.execute(this.db.sql);
     return result.rows;
+  }
+
+  protected verify = verifyExercise;
+
+  @Post('exercises')
+  async register(@Req() req: RequestWithPrincipal, @Body() body: unknown) {
+    const owner = this.owner(req);
+    const parsed = newExercise.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Invalid exercise name');
+    const { label } = parsed.data;
+    const id = exerciseUUID(createHash('sha256').update(exerciseSeed(owner, label)).digest('hex'));
+    const saved = await this.db.sql.transaction().execute(async tx => {
+      await sql`insert into app.exercises(id,canonical_name) values(${id}::uuid,${label})
+        on conflict (id) do nothing`.execute(tx);
+      const row = await sql<PersonalExercise>`
+        insert into app.exercise_versions(id,exercise_id,revision,label,protocol_code,owner_id,name_key,verification)
+        values(${id}::uuid,${id}::uuid,1,${label},'personal-v1',${owner}::uuid,${exerciseKey(label)},'pending')
+        on conflict (owner_id,name_key) do update set name_key=excluded.name_key
+        returning id,label,verification`.execute(tx);
+      return row.rows[0];
+    });
+    if (saved.verification !== 'pending') return saved;
+    // Run inference outside the transaction. Never send account IDs, weights or reps to the model.
+    const verification = await this.verify(saved.label);
+    if (verification !== 'pending') {
+      await sql`update app.exercise_versions set verification=${verification}
+        where id=${saved.id}::uuid and owner_id=${owner}::uuid and verification='pending'`.execute(this.db.sql);
+    }
+    return { ...saved, verification };
   }
 
   @Post('sync')
@@ -82,6 +116,7 @@ export class WorkoutController {
               insert into app.session_moves(id,session_id,revision,variation_id,position)
               select gen_random_uuid(),${input.sessionId}::uuid,${next},v.id,m.position
               from moves m join app.exercise_versions v on v.id=m.variation
+              where v.owner_id is null or v.owner_id=${owner}::uuid
               returning id,position
             ), entries as (
               insert into app.workout_sets(id,move_id,position,reps,load_g)
@@ -110,9 +145,11 @@ export class WorkoutController {
   async history(@Req() req: RequestWithPrincipal) {
     const owner = this.owner(req);
     const result = await sql<{ id: string; revision: number; started_at: Date; ended_at: Date; source_zone: string; local_day: string;
-      set_count: number; move_count: number; first_exercise: string }>`
+      set_count: number; move_count: number; first_exercise: string; exercise_labels: string[]; volume_g: number }>`
       select s.id,r.revision,r.started_at,r.ended_at,r.source_zone,to_char(r.local_day,'YYYY-MM-DD') as local_day,
         count(ws.id)::int as set_count, count(distinct m.id)::int as move_count,
+        array_agg(distinct v.label) filter (where v.label is not null) as exercise_labels,
+        coalesce(sum(ws.load_g::bigint * ws.reps), 0)::double precision as volume_g,
         max(v.label) filter (where m.position=1) as first_exercise
       from app.sessions s
       join app.session_revisions r on r.session_id=s.id and r.revision=s.current_rev

@@ -49,7 +49,11 @@ async function blocked(db: Db, a: string, b: string): Promise<boolean> {
 export class HealthController {
   constructor(@Inject(Db) private readonly db: Db) {}
   @Public() @Get()
-  async get() { await this.db.health(); return { status: 'ok' }; }
+  async get() {
+    try { await this.db.health(); }
+    catch { throw new HttpException('Database unavailable', 503); }
+    return { status: 'ok' };
+  }
 }
 
 @Controller('me')

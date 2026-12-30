@@ -4,6 +4,7 @@
   "workspaces": ["apps/api", "apps/mobile"],
   "scripts": {
     "build:api": "npm run build -w @letmerep/api",
+    "model:setup": "node apps/api/scripts/setup-model.mjs",
     "test:api": "npm run test -w @letmerep/api",
     "dev:api": "npm run dev -w @letmerep/api",
     "dev:mobile": "npm run start -w @letmerep/mobile",

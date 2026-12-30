@@ -4,16 +4,29 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 import { Kysely, PostgresDialect } from 'kysely';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { WorkoutController } from '../src/workouts.js';
+import { chatRevision, parseMessage, prepareMessage } from '../../mobile/lib/chat.js';
+import { HealthController, MeController } from '../src/routes.js';
+import { AuthGuard, type RequestWithPrincipal } from '../src/auth.js';
+import { Reflector } from '@nestjs/core';
+import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host.js';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import type { Db, Database } from '../src/db.js';
-import { bench, complete, demoExercises, duration, repeat, restore, starterRoutine, syncBody, targets, timeline } from '../../mobile/lib/training.js';
+import { bench, complete, demoExercises, duration, filterHistory, repeat, restore, starterRoutine, syncBody, targets, timeline } from '../../mobile/lib/training.js';
 
 async function migrate(db: PGlite) {
   const folder = resolve(import.meta.dirname, '../migrations');
   for (const name of readdirSync(folder).filter(file => /^\d+.*\.sql$/.test(file)).sort())
     await db.exec(readFileSync(resolve(folder,name),'utf8'));
 }
+
+test('health reports database downtime without exposing connection details', async () => {
+  const offline = new HealthController({ health: async () => { throw new Error('private connection details'); } } as unknown as Db);
+  await assert.rejects(offline.get(), { status: 503, message: 'Database unavailable' });
+  const online = new HealthController({ health: async () => {} } as Db);
+  assert.deepEqual(await online.get(), { status: 'ok' });
+});
 
 test('the sample routine only uses available exercises and starts with empty sets', () => {
   assert.deepEqual(starterRoutine([bench]), []);
@@ -25,14 +38,66 @@ test('the sample routine only uses available exercises and starts with empty set
   assert.equal(duration(3_661_000), '1:01:01');
 });
 
-test('repeat, retry, and recover an ordered workout without counting unchecked targets', async () => {
-  const db = new PGlite();
+function embeddedDatabase(db: PGlite) {
   // Adapt the pg client calls used by Kysely to the embedded PostgreSQL connection.
   const pool = {
     async connect() { return { query: db.query.bind(db), release() {} }; },
     async end() { await db.close(); },
   };
-  const sql = new Kysely<Database>({ dialect: new PostgresDialect({ pool: pool as unknown as Db['pool'] }) });
+  return new Kysely<Database>({ dialect: new PostgresDialect({ pool: pool as unknown as Db['pool'] }) });
+}
+
+test('verified sign-in, profile setup, session recovery and logout distinguish downtime from rejection', async t => {
+  const db = new PGlite();
+  const sql = embeddedDatabase(db);
+  t.after(() => sql.destroy());
+  await db.exec('create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);');
+  await migrate(db);
+  await db.exec('set search_path=app,public');
+  const id = randomUUID();
+  await db.query('insert into auth.users(id) values($1)', [id]);
+  const issuer = 'https://auth.example.test';
+  const env = { DATABASE_URL: 'postgresql://localhost/test', SUPABASE_URL: issuer, SUPABASE_PUBLISHABLE_KEY: 'test', PGSSL: 'false' };
+  const previous = { ...process.env };
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const key of Object.keys(env)) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  const pair = await generateKeyPair('ES256');
+  const key = await exportJWK(pair.publicKey);
+  let available = false;
+  t.mock.method(globalThis, 'fetch', async () => available
+    ? Response.json({ keys: [key] }) : new Response(null, { status: 503 }));
+  const store = { sql } as Db;
+  const auth = new AuthGuard(new Reflector(), store);
+  const me = new MeController(store);
+  const token = await new SignJWT({ role: 'authenticated', session_id: randomUUID() })
+    .setProtectedHeader({ alg: 'ES256' }).setSubject(id).setExpirationTime('5m')
+    .setIssuer(issuer + '/auth/v1').setAudience('authenticated').sign(pair.privateKey);
+  const context = new ExecutionContextHost([{ headers: { authorization: 'Bearer ' + token } }], MeController, me.session);
+  await assert.rejects(auth.canActivate(context), { status: 503 });
+  available = true;
+  await auth.canActivate(context);
+  const req = context.switchToHttp().getRequest<RequestWithPrincipal>();
+  await assert.rejects(me.session(req), { status: 403 });
+  await db.query('update auth.users set email_confirmed_at=now() where id=$1', [id]);
+  assert.equal((await me.session(req)).onboardingRequired, true);
+  await auth.canActivate(context);
+  await me.saveProfile(req, { displayName: 'Test member', timezone: 'UTC' });
+  assert.equal((await me.session(req)).onboardingRequired, false);
+  assert.equal((await me.profile(req))?.display_name, 'Test member');
+  await me.logout(req);
+  await assert.rejects(auth.canActivate(context), { status: 401 });
+  await db.exec('reset search_path');
+  await assert.rejects(auth.canActivate(context), { status: 503 });
+});
+
+test('repeat, retry, and recover an ordered workout without counting unchecked targets', async () => {
+  const db = new PGlite();
+  const sql = embeddedDatabase(db);
   const api = new WorkoutController({ sql } as Db);
   try {
     await db.exec('create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);');
@@ -78,6 +143,13 @@ test('repeat, retry, and recover an ordered workout without counting unchecked t
     assert.equal(row.move_count, 3);
     assert.equal(row.first_exercise, bench.label);
     assert.equal(row.set_count, 6);
+    assert.equal(row.volume_g, 6 * 62525 + 24 * 50000);
+    assert.equal(row.exercise_labels.length, 2);
+    assert.equal(filterHistory(history, 'SQUAT  back')[0].id, draft.sessionId);
+    assert.equal(filterHistory(history, 'squat press').length, 0);
+    assert.equal(filterHistory(ordered, 'paused').length, 3);
+    assert.equal(filterHistory([{ ...offline, exercise_labels: undefined }], 'bench').length, 1);
+    assert.equal(offline.volume_g, 312500);
     const detail = await api.detail(req, draft.sessionId);
     assert.deepEqual(detail.moves.map(m => m.variationId), [bench.id, squat.id, bench.id]);
     assert.deepEqual(detail.moves.map(m => m.sets.map(s => s.reps)), [[1,8],[2,8],[3,8]]);
@@ -86,6 +158,61 @@ test('repeat, retry, and recover an ordered workout without counting unchecked t
     assert.throws(() => complete({ ...draft, moves: next }, randomUUID(), legacy.endedAt), /Check off/);
     assert.ok(targets(draft.moves).every(m => m.sets.every(set => !set.done)));
     await assert.rejects(api.detail({ ...req, principal: { ...req.principal, id: randomUUID() } }, row.id), /unavailable/);
+
+    const now = new Date();
+    const first = chatRevision(null, parseMessage('Leg press 130kg 12 reps', exercises), now, randomUUID);
+    const second = chatRevision(first, parseMessage('10 reps', exercises, first.moves[0]), now, randomUUID);
+    await api.sync(req, syncBody(first));
+    await api.sync(req, syncBody(second));
+    assert.equal((await api.sync(req, syncBody(first))).replayed, true);
+    const daily = (await api.history(req)).filter(r => r.id === first.id);
+    assert.equal(daily.length, 1);
+    assert.equal(daily[0].volume_g, 2860000);
+    assert.equal(daily[0].set_count, 2);
+    assert.deepEqual((await api.detail(req, first.id)).moves, second.moves);
+  } finally { await sql.destroy(); }
+});
+
+test('personal exercises are private, retry verification, and work with ordered workout sync', async () => {
+  const db = new PGlite();
+  const sql = embeddedDatabase(db);
+  let calls = 0;
+  class TestController extends WorkoutController {
+    protected verify = async (name: string) => {
+      assert.equal(name, 'T-bar row');
+      return ++calls === 1 ? 'pending' as const : 'verified' as const;
+    };
+  }
+  const api = new TestController({ sql } as Db);
+  try {
+    await db.exec('create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);');
+    await migrate(db);
+    const account = async () => {
+      const id = randomUUID();
+      await db.query('insert into auth.users(id) values($1)', [id]);
+      await db.query('insert into app.users(id) values($1)', [id]);
+      return { headers: {}, principal: { id, sessionId: randomUUID(), exp: 0, active: true } };
+    };
+    const first = await account(), other = await account();
+    await assert.rejects(api.register(first, { label: '   ' }), /Invalid exercise/);
+    const saved = await api.register(first, { label: 'T-bar row' });
+    assert.equal(saved.verification, 'pending');
+    const checked = await api.register(first, { label: 'T BAR  ROW' });
+    assert.equal(checked.id, saved.id);
+    assert.equal(checked.verification, 'verified');
+    assert.deepEqual(await api.register(first, { label: 't-bar row' }), checked);
+    assert.equal(calls, 2);
+    assert.equal((await api.exercises(first)).length, demoExercises.length + 1);
+    assert.equal((await api.exercises(other)).length, demoExercises.length);
+    const now = new Date();
+    const { entry: move } = await prepareMessage('T-bar row 30kg 10 reps', demoExercises, undefined,
+      first.principal.id, async seed => createHash('sha256').update(seed).digest('hex'));
+    assert.equal(move.variationId, checked.id);
+    const workout = chatRevision(null, move, now, randomUUID);
+    await assert.rejects(api.sync(other, syncBody(workout)), /Unknown exercise/);
+    await api.sync(first, syncBody(workout));
+    assert.deepEqual((await api.detail(first, workout.id)).moves, [move]);
+    assert.notEqual((await api.register(other, { label: 'T-bar row' })).id, saved.id);
   } finally { await sql.destroy(); }
 });
 

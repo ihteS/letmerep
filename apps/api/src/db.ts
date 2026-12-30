@@ -23,7 +23,8 @@ export class Db implements OnModuleDestroy {
   readonly sql: Kysely<Database>;
 
   constructor() {
-    this.pool = new Pool({ ...databaseOptions(), max: 10, options: '-c search_path=app,public' });
+    this.pool = new Pool({ ...databaseOptions(), max: 10, connectionTimeoutMillis: 8000, options: '-c search_path=app,public' });
+    this.pool.on('error', error => console.warn('Idle database connection closed', error.name));
     this.sql = new Kysely<Database>({ dialect: new PostgresDialect({ pool: this.pool }) });
   }
 

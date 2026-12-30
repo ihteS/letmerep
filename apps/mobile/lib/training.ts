@@ -1,4 +1,13 @@
-export type Exercise = { id: string; label: string };
+export type Exercise = {
+  id: string; label: string;
+  verification?: 'pending' | 'verified' | 'uncertain' | 'local' | null;
+};
+
+export function mergeExercises(local: Exercise[], incoming: Exercise[]) {
+  const byId = new Map(local.map(e => [e.id, e]));
+  for (const exercise of incoming) byId.set(exercise.id, exercise);
+  return [...byId.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
 export const bench: Exercise = { id: '10000000-0000-4000-8000-000000000002', label: 'Paused barbell bench press' };
 // Mirrors the seeded variations. The demo never requests an account's catalogue.
 export const demoExercises: Exercise[] = [
@@ -20,26 +29,42 @@ export type FinishedMove = {
 export type Detail = {
   id: string; started_at: string; ended_at: string; source_zone: string; moves: FinishedMove[];
 };
-export type Pending = Detail & { operationId: string };
+export type Pending = Detail & { operationId: string; baseRevision?: number };
 export type HistoryRow = {
   id: string; started_at: string; local_day: string; set_count: number;
   ended_at?: string; source_zone?: string;
+  // Older local summaries are still usable until the next successful refresh.
+  exercise_labels?: string[]; volume_g?: number;
   move_count: number; first_exercise: string; revision: number;
 };
 export type Routine = { name: string; moves: Move[] };
+
+export function volumeGrams(item: Detail) {
+  return item.moves.reduce((total, move) => total + move.sets.reduce((sum, set) => sum + set.loadG * set.reps, 0), 0);
+}
+
+export function filterHistory(rows: HistoryRow[], search: string) {
+  const terms = search.trim().toLowerCase().split(/\s+/);
+  return rows.filter(row => (row.exercise_labels ?? [row.first_exercise]).some(label => {
+    const name = label.toLowerCase();
+    return terms.every(term => name.includes(term));
+  }));
+}
 
 export function summary(item: Pending, revision: number): HistoryRow {
   const date = new Intl.DateTimeFormat('sv-SE', { timeZone: item.source_zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(item.started_at));
   return { id: item.id, revision, local_day: date, started_at: item.started_at,
     ended_at: item.ended_at, source_zone: item.source_zone,
+    volume_g: volumeGrams(item), exercise_labels: [...new Set(item.moves.map(move => move.label))],
     first_exercise: item.moves[0].label, move_count: item.moves.length,
     set_count: item.moves.reduce((sum, move) => sum + move.sets.length, 0) };
 }
 
 export function timeline(pending: Pending[], history: HistoryRow[]) {
-  const ids = new Set(pending.map(item => item.id));
-  return [...pending].reverse().map(item => summary(item, 0))
-    .concat(history.filter(row => !ids.has(row.id)))
+  // A day can have several unsynced snapshots. Only the latest belongs in the timeline.
+  const latest = new Map(pending.map(item => [item.id, item]));
+  return [...latest.values()].reverse().map(item => summary(item, 0))
+    .concat(history.filter(row => !latest.has(row.id)))
     .sort((a,b) => Date.parse(b.started_at) - Date.parse(a.started_at));
 }
 
@@ -93,7 +118,7 @@ export function complete(draft: Draft, operationId: string, endedAt: string): Pe
 
 export function syncBody(item: Pending) {
   return {
-    sessionId: item.id, operationId: item.operationId, baseRevision: 0,
+    sessionId: item.id, operationId: item.operationId, baseRevision: item.baseRevision ?? 0,
     startedAt: item.started_at, endedAt: item.ended_at, sourceZone: item.source_zone,
     state: 'completed', moves: item.moves.map(({ variationId, sets }) => ({ variationId, sets })),
   };

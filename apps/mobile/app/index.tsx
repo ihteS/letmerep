@@ -1,3 +1,4 @@
+import { colors } from '../lib/theme';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Text } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -61,7 +62,7 @@ export default function Home() {
     return <WorkoutPanel key="demo" ownerId="demo" exit={() => setDemo(false)} />;
   }
   if (owner === undefined || code || linkError) return <Page>
-    <ActivityIndicator color="#c1f57b" accessibilityLabel="Checking your session" />
+    <ActivityIndicator color={colors.ink} accessibilityLabel="Checking your session" />
     {slow && !code && !linkError && <>
       <Text style={[s.body, { marginTop: 16, textAlign: 'center' }]}>Still checking your session. This can take a moment when the connection is slow.</Text>
       {__DEV__ && <DemoButton open={openDemo} />}

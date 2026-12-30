@@ -1,8 +1,9 @@
+import { colors } from './theme';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Keyboard } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { api, ApiError } from './auth';
-import { Field, Header, Link, Notice, Page, Primary } from './AuthUI';
+import { Field, Header, IconButton, Notice, Page, Primary } from './AuthUI';
 import { WorkoutPanel } from './WorkoutPanel';
 
 type State = 'loading' | 'retry' | 'profile' | 'ready';
@@ -33,12 +34,13 @@ export function Member({ owner, signOut }: { owner: string; signOut: () => Promi
           await SecureStore.setItemAsync(cache, 'true').catch(() => {});
         }
       } catch (error) {
-        const offline = !(error instanceof ApiError) && (controller.signal.aborted || error instanceof TypeError);
+        const offline = error instanceof ApiError ? error.status === 503 : controller.signal.aborted || error instanceof TypeError;
         const known = offline && await SecureStore.getItemAsync(cache).catch(() => null);
         if (!active) return;
         if (known === 'true') { setState('ready'); return; }
         setMessage(error instanceof ApiError && error.status === 401 ? 'Your session expired. Sign out and sign in again.'
           : error instanceof ApiError && error.status === 403 ? 'This account is unavailable. Check that your email is confirmed.'
+          : error instanceof ApiError && error.status === 503 ? 'The account service is temporarily unavailable. Try again in a moment.'
           : 'We couldn’t load your profile. Check your connection and try again.');
         setState('retry');
       } finally { clearTimeout(timer); }
@@ -71,12 +73,12 @@ export function Member({ owner, signOut }: { owner: string; signOut: () => Promi
   }
 
   if (state === 'ready') return <WorkoutPanel ownerId={owner} exit={leave} exiting={busy} message={message} />;
-  return <Page action={<Link title="Sign out" disabled={busy} onPress={leave} />}>
-    {state === 'loading' && <ActivityIndicator accessibilityLabel="Loading your account" color="#c1f57b" />}
+  return <Page step={state} action={state !== 'loading' && <IconButton label="Sign out" icon="log-out-outline" disabled={busy} onPress={leave} />}>
+    {state === 'loading' && <ActivityIndicator accessibilityLabel="Loading your account" color={colors.ink} />}
     {state === 'profile' && <>
       <Header title="Set up your profile" hint="Choose how you’ll appear to people you train with." />
       <Field label="Display name" placeholder="Your name" autoCapitalize="words" autoComplete="name" maxLength={80}
-        editable={!busy} value={displayName} onChangeText={setDisplayName} />
+        editable={!busy} value={displayName} onChangeText={setDisplayName} returnKeyType="done" onSubmitEditing={save} />
     </>}
     <Notice message={message} />
     {state === 'profile' && <Primary title="Save and continue" busy={busy} onPress={save} />}

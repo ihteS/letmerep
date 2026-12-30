@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { api, ApiError } from './auth';
-import { acknowledge, cacheDetail, cachedDetail, cacheList, loadTraining, queueWorkout, saveDraft, storeRoutine } from './workouts';
-import { demoExercises, summary, syncBody, type Draft, type Exercise, type HistoryRow, type Pending, type Routine } from './training';
+import { acknowledge, cacheDetail, cachedDetail, cacheList, loadTraining, queueChat, queueWorkout, saveDraft, storeRoutine } from './workouts';
+import { mergeExercises, summary, syncBody, type Draft, type Exercise, type HistoryRow, type Pending, type Routine } from './training';
 
 type Library = Awaited<ReturnType<typeof loadTraining>>;
 
@@ -11,6 +11,7 @@ export function useTraining(owner: string) {
   const [data, setData] = useState<Library | null>(null);
   const [error, setError] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [lastSynced, setLastSynced] = useState<number | null>(null);
   const [status, setStatus] = useState('');
   const current = useRef<Library | null>(null);
   const running = useRef(false);
@@ -39,16 +40,30 @@ export function useTraining(owner: string) {
       do {
         again.current = false;
         let issue = '';
-        for (const item of current.current.pending) {
+        const blocked = new Set<string>();
+        // Register only names in this snapshot. New messages arriving while we wait
+        // set "again" and will be sent after their own exercises are registered.
+        const snapshot = current.current;
+        for (const exercise of snapshot.exercises) {
           if (!mounted.current) return;
+          if (exercise.verification !== 'pending') continue;
+          const saved: Exercise = await request('/workouts/exercises', { label: exercise.label });
+          if (saved.id !== exercise.id) throw new Error('Mismatched exercise');
+          update({ exercises: mergeExercises(current.current.exercises, [saved]) });
+        }
+        for (const item of snapshot.pending) {
+          if (!mounted.current) return;
+          // A later chat revision depends on all earlier writes for that session.
+          if (blocked.has(item.id)) continue;
           try {
             const { revision } = await request('/workouts/sync', syncBody(item));
             const history = [summary(item, revision), ...current.current.history.filter(row => row.id !== item.id)]
               .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)).slice(0, 100);
             await acknowledge(owner, item, revision, history);
-            update({ history, pending: current.current.pending.filter(row => row.id !== item.id) });
+            update({ history, pending: current.current.pending.filter(row => row.operationId !== item.operationId) });
           } catch (e) {
             if (!(e instanceof ApiError)) throw e;
+            blocked.add(item.id);
             issue = e.status === 409 ? 'A workout changed elsewhere. Your local copy is safe.'
               : e.status === 401 ? 'Sign in again to sync.' : 'Some workouts could not sync. Try again.';
           }
@@ -57,12 +72,14 @@ export function useTraining(owner: string) {
         const [history, exercises]: [HistoryRow[], Exercise[]] = await Promise.all([request('/workouts'), request('/workouts/exercises')]);
         await cacheList(owner, 'history', history);
         await cacheList(owner, 'exercises', exercises);
-        update({ history, exercises });
+        update({ history, exercises: mergeExercises(current.current.exercises, exercises) });
         setStatus(issue);
+        if (!issue && !current.current.pending.length) setLastSynced(Date.now());
       } while (again.current && mounted.current);
     } catch (e) {
       setStatus(e instanceof ApiError && e.status === 401 ? 'Sign in again to sync.'
-        : 'Couldn’t sync. Showing workouts saved on this device.');
+        : e instanceof ApiError && e.status === 503 ? 'The cloud service is unavailable. Try again in a moment.'
+        : 'Check your connection and retry.');
     } finally {
       running.current = false;
       setSyncing(false);
@@ -74,7 +91,7 @@ export function useTraining(owner: string) {
     let active = true;
     loadTraining(owner).then(saved => {
       if (!active) return;
-      current.current = demo ? { ...saved, exercises: demoExercises } : saved;
+      current.current = saved;
       setData(current.current);
       void sync();
     }).catch(() => setError('Couldn’t open your encrypted workout log. Reopen the app to retry.'));
@@ -95,6 +112,14 @@ export function useTraining(owner: string) {
     void sync();
   }
 
+  async function send(item: Pending, created?: Exercise) {
+    await queueChat(owner, item, created);
+    const saved = current.current!;
+    update({ chat: item, pending: [...saved.pending, item],
+      exercises: created ? mergeExercises(saved.exercises, [created]) : saved.exercises });
+    void sync();
+  }
+
   async function routine(name: string, moves: Routine['moves'] | null) {
     const saved = moves && { name, moves };
     await storeRoutine(owner, name, saved);
@@ -104,7 +129,7 @@ export function useTraining(owner: string) {
   }
 
   async function detail(row: HistoryRow) {
-    const local = current.current?.pending.find(item => item.id === row.id);
+    const local = current.current?.pending.slice().reverse().find(item => item.id === row.id);
     if (local) return local;
     if (demo) throw new Error('Demo workout unavailable');
     const cached = await cachedDetail(owner, row);
@@ -114,5 +139,5 @@ export function useTraining(owner: string) {
     return result;
   }
 
-  return { data, demo, error, status, syncing, sync, edit, finish, routine, detail };
+  return { data, demo, error, status, syncing, lastSynced, sync, edit, finish, send, routine, detail };
 }

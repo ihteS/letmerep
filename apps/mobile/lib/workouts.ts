@@ -1,7 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
-import { bench, restore, type Detail, type Draft, type Exercise, type HistoryRow, type Pending, type Routine } from './training';
+import { demoExercises, mergeExercises, restore, type Detail, type Draft, type Exercise, type HistoryRow, type Pending, type Routine } from './training';
 
 const connections = new Map<string, Promise<SQLite.SQLiteDatabase>>();
 const writes = new Map<string, Promise<unknown>>();
@@ -37,6 +37,7 @@ async function ownerDb(ownerId: string): Promise<SQLite.SQLiteDatabase> {
       );
       create table if not exists routines (name text primary key, payload text not null);
       create table if not exists library (key text primary key, payload text not null);
+      create table if not exists personal_exercises (id text primary key, payload text not null);
       create table if not exists pending (id text primary key, payload text not null);
       create table if not exists details (id text primary key, revision integer not null, payload text not null);`);
       return db;
@@ -64,11 +65,14 @@ export function loadTraining(owner: string) {
     const saved = row && restore(JSON.parse(row.payload));
     if (saved && 'operationId' in saved) await enqueue(db, saved);
     const routines: Routine[] = (await db.getAllAsync<Row>('select payload from routines order by name')).map(r => JSON.parse(r.payload));
+    const chat = await db.getFirstAsync<Row>("select payload from library where key='chat'");
     const catalogue = await db.getFirstAsync<Row>("select payload from library where key='exercises'");
+    const personal: Exercise[] = (await db.getAllAsync<Row>('select payload from personal_exercises')).map(row => JSON.parse(row.payload));
     const history = await db.getFirstAsync<Row>("select payload from library where key='history'");
     return {
       draft: saved && 'sessionId' in saved ? saved : null, routines, pending: await readPending(db),
-      exercises: catalogue ? JSON.parse(catalogue.payload) as Exercise[] : [bench],
+      chat: chat ? JSON.parse(chat.payload) as Pending : null,
+      exercises: mergeExercises(personal, catalogue ? JSON.parse(catalogue.payload) as Exercise[] : demoExercises),
       history: history ? JSON.parse(history.payload) as HistoryRow[] : [],
     };
   });
@@ -84,6 +88,17 @@ export function storeRoutine(owner: string, name: string, routine: Routine | nul
   return serialize(owner, db => routine
     ? db.runAsync('insert or replace into routines(name,payload) values(?,?)', name.toLowerCase(), JSON.stringify(routine))
     : db.runAsync('delete from routines where name=?', name.toLowerCase()));
+}
+
+// Keep each operation immutable through retries, even when another message arrives
+// mid-sync. Chat saves never consume a draft from the routine editor.
+export function queueChat(owner: string, item: Pending, created?: Exercise) {
+  return serialize(owner, db => db.withTransactionAsync(async () => {
+    if (created) await db.runAsync('insert or ignore into personal_exercises(id,payload) values(?,?)', created.id, JSON.stringify(created));
+    const payload = JSON.stringify(item);
+    await db.runAsync('insert into pending(id,payload) values(?,?)', item.operationId, payload);
+    await db.runAsync("insert or replace into library(key,payload) values('chat',?)", payload);
+  }));
 }
 
 export function queueWorkout(owner: string, workout: Pending) {
@@ -110,6 +125,6 @@ export function acknowledge(owner: string, item: Pending, revision: number, hist
   return serialize(owner, db => db.withTransactionAsync(async () => {
     await db.runAsync('insert or replace into details(id,revision,payload) values(?,?,?)', item.id, revision, JSON.stringify(item));
     await db.runAsync("insert or replace into library(key,payload) values('history',?)", JSON.stringify(history));
-    await db.runAsync('delete from pending where id=?', item.id);
+    await db.runAsync('delete from pending where id=?', item.baseRevision == null ? item.id : item.operationId);
   }));
 }
